@@ -15,38 +15,121 @@ const SZ = {
   tuk:   { track: 1000, w: 100, h: 170 },                   // 4.00-8 tuk-tuk rear
   tukF:  { track: 0,    w: 90,  h: 155 },                   // 3.50-10 tuk-tuk front
   car:   { track: 1550, w: 205, h: 350 },                   // 205/55R16
+  carC:  { track: 0,    w: 205, h: 350 },                   // car tire, centered
   steer: { track: 2040, w: 295, h: 500 },                   // 295/80R22.5
   dual:  { track: 1830, w: 275, h: 470, gap: 35 },          // 275/80R22.5 ×2
   tag:   { track: 1830, w: 275, h: 470 },                   // pusher / tag single
+  tagC:  { track: 0,    w: 275, h: 470 },                   // truck tire, centered
   bus:   { track: 2050, w: 275, h: 470 },                   // coach tire
+  busC:  { track: 0,    w: 275, h: 470 },                   // bus tire, centered
 };
 
-/* ── every realistic vehicle layout 1–4 axles ──
-   gaps[] = wheelbase segments between consecutive axles (mm)
-   axles[].n = tires on that axle  (2 = single each side, 4 = dual each side)
-   axles[].s = size class key into SZ */
-const CONFIGS = [
-  { id: '2',       name: 'Trailer – single axle',    g: 1, axles: [{ n: 2, s: 'tag' }],                                                                       gaps: [] },
-  { id: '4',       name: 'Trailer – dual tires',     g: 1, axles: [{ n: 4, s: 'dual' }],                                                                      gaps: [] },
-  { id: '1-1',     name: 'Motorcycle',                g: 2, axles: [{ n: 1, s: 'moto'  }, { n: 1, s: 'moto'  }],                                               gaps: [1400] },
-  { id: '1-2',     name: 'Tuk-tuk / auto rickshaw',   g: 2, axles: [{ n: 1, s: 'tukF'  }, { n: 2, s: 'tuk'   }],                                               gaps: [2000] },
-  { id: '2-2',     name: 'Passenger vehicle',         g: 2, axles: [{ n: 2, s: 'car'   }, { n: 2, s: 'car'   }],                                               gaps: [2700] },
-  { id: '2-4',     name: 'Single-drive truck',        g: 2, axles: [{ n: 2, s: 'steer' }, { n: 4, s: 'dual'  }],                                               gaps: [4800] },
-  { id: '2-4-4',   name: '6×4 tandem drive',          g: 3, axles: [{ n: 2, s: 'steer' }, { n: 4, s: 'dual'  }, { n: 4, s: 'dual' }],                          gaps: [4800, 1370] },
-  { id: '2-2-2',   name: '6×2 coach / bus',           g: 3, axles: [{ n: 2, s: 'bus'   }, { n: 2, s: 'bus'   }, { n: 2, s: 'bus'  }],                          gaps: [6000, 1400] },
-  { id: '2-4-2',   name: '6×2 tag axle',              g: 3, axles: [{ n: 2, s: 'steer' }, { n: 4, s: 'dual'  }, { n: 2, s: 'tag'  }],                          gaps: [4800, 1370] },
-  { id: '2-2-4-4', name: '8×4 twin steer',            g: 4, axles: [{ n: 2, s: 'steer' }, { n: 2, s: 'steer' }, { n: 4, s: 'dual' }, { n: 4, s: 'dual' }],    gaps: [1500, 3300, 1370] },
-  { id: '2-4-4-4', name: '8×6 tri-drive',             g: 4, axles: [{ n: 2, s: 'steer' }, { n: 4, s: 'dual'  }, { n: 4, s: 'dual' }, { n: 4, s: 'dual' }],    gaps: [4800, 1370, 1370] },
-  { id: '2-4-4-2', name: '8×4 tag axle',              g: 4, axles: [{ n: 2, s: 'steer' }, { n: 4, s: 'dual'  }, { n: 4, s: 'dual' }, { n: 2, s: 'tag'  }],    gaps: [4800, 1370, 1370] },
-];
+/* ── rule engine ── */
+
+/* Which tire counts are allowed for a given axle position? */
+function allowedCounts(idx, counts) {
+  if (counts.length === 1) return [1, 2, 4];      // trailer: anything
+  if (idx === 0) return [1, 2];                    // front axle: steer or single
+  if (counts[0] === 1) return [1, 2];              // moto/tuk family: no duals
+  if (counts[0] === 2 && counts.length <= 2) return [1, 2, 4]; // car: allow 1T rear
+  return [2, 4];                                   // bus/truck: no single tires
+}
+
+function detectClass(counts) {
+  if (counts.length === 1) return 'trailer';
+  const max = Math.max(...counts);
+  if (max === 1) return 'moto';
+  if (counts[0] === 1 && counts.length === 2 && counts[1] === 2) return 'tuk';
+  if (max <= 2 && counts.length <= 2) return 'car';
+  if (max <= 2 && counts.length >= 3) return 'bus';
+  return 'truck';
+}
+
+function axleSizeRule(n, vc, idx, counts) {
+  if (vc === 'moto') return 'moto';
+  if (vc === 'tuk') return idx === 0 ? 'tukF' : 'tuk';
+  if (vc === 'car') return n === 1 ? 'carC' : 'car';
+  if (vc === 'bus') return n === 1 ? 'busC' : 'bus';
+  if (vc === 'trailer') return n === 4 ? 'dual' : n === 1 ? 'tagC' : 'tag';
+  // truck: decide by per-axle tire count
+  if (n === 4) return 'dual';
+  if (n === 1) return 'tagC';
+  const firstHeavy = counts.findIndex(c => c === 4);
+  if (firstHeavy === -1 || idx < firstHeavy) return 'steer';
+  return 'tag';
+}
+
+function computeGaps(counts, vc) {
+  const n = counts.length;
+  if (n <= 1) return [];
+  switch (vc) {
+    case 'moto': return [1400];
+    case 'tuk': return [2000];
+    case 'car': return [2700];
+    case 'bus': {
+      const g = [6000];
+      for (let i = 2; i < n; i++) g.push(1400);
+      return g;
+    }
+    case 'truck': {
+      const firstHeavy = counts.findIndex(c => c === 4);
+      const steers = firstHeavy === -1 ? 1 : firstHeavy;
+      const g = [];
+      for (let i = 1; i < n; i++) {
+        if (i < steers) g.push(1500);
+        else if (i === steers) g.push(Math.max(2000, 4800 - 1500 * (steers - 1)));
+        else g.push(1370);
+      }
+      return g;
+    }
+    case 'trailer': {
+      const g = [];
+      for (let i = 1; i < n; i++) g.push(1370);
+      return g;
+    }
+    default: return Array(n - 1).fill(2000);
+  }
+}
+
+function describeLayout(counts, vc) {
+  switch (vc) {
+    case 'moto': return 'Motorcycle';
+    case 'tuk': return 'Tuk-tuk / Auto rickshaw';
+    case 'car': return 'Passenger vehicle';
+    case 'bus': { const t = counts.reduce((a, b) => a + b, 0); return `${t}×2 Bus / Coach`; }
+    case 'trailer': return counts.length === 1 ? 'Single-axle trailer' : `${counts.length}-axle trailer`;
+    case 'truck': {
+      const t = counts.reduce((a, b) => a + b, 0);
+      const d = counts.filter(c => c === 4).reduce((a, c) => a + c, 0);
+      return `${t}×${d} Truck`;
+    }
+    default: return counts.join('-');
+  }
+}
 
 /* helpers */
-const freshTreads = cfg => cfg.axles.map(ax => {
+const freshTreads = (counts) => counts.map(n => {
   const t = () => ({ depth: MAX_DEPTH });
-  if (ax.n === 1) return { center: [t()] };
-  if (ax.n === 4) return { left: [t(), t()], right: [t(), t()] };
+  if (n === 1) return { center: [t()] };
+  if (n === 4) return { left: [t(), t()], right: [t(), t()] };
   return { left: [t()], right: [t()] };
 });
+
+function buildTreads(newCounts, prevTreads) {
+  return newCounts.map((n, i) => {
+    const prev = prevTreads[i];
+    const t = () => ({ depth: MAX_DEPTH });
+    if (n === 1) return { center: [prev?.center?.[0] ?? prev?.left?.[0] ?? t()] };
+    if (n === 4) return {
+      left: [prev?.left?.[0] ?? t(), prev?.left?.[1] ?? t()],
+      right: [prev?.right?.[0] ?? t(), prev?.right?.[1] ?? t()],
+    };
+    return {
+      left: [prev?.left?.[0] ?? t()],
+      right: [prev?.right?.[0] ?? t()],
+    };
+  });
+}
 const axleYs = gaps => gaps.reduce((a, g) => [...a, a[a.length - 1] + g], [0]);
 
 function tirePositions(n, sz) {
@@ -70,43 +153,78 @@ function tirePositions(n, sz) {
 /* ── main ── */
 export default function App() {
   const [th, setTh] = useState({ worn: 3, fair: 6 });
-  const [cfgId, setCfgId] = useState('2-4-4');
-  const [tMap, setTMap] = useState(() =>
-    Object.fromEntries(CONFIGS.map(c => [c.id, freshTreads(c)])),
-  );
+  const [counts, setCounts] = useState([2, 2]);
+  const [treads, setTreads] = useState(() => freshTreads([2, 2]));
   const [sel, setSel] = useState(null);
   const [showCfg, setShowCfg] = useState(false);
 
-  const cfg = CONFIGS.find(c => c.id === cfgId);
-  const treads = tMap[cfgId];
-  const ys = useMemo(() => axleYs(cfg.gaps), [cfg]);
+  const vc = useMemo(() => detectClass(counts), [counts]);
+  const sizes = useMemo(() => counts.map((n, i) => axleSizeRule(n, vc, i, counts)), [counts, vc]);
+  const gaps = useMemo(() => computeGaps(counts, vc), [counts, vc]);
+  const ys = useMemo(() => axleYs(gaps), [gaps]);
+  const label = useMemo(() => describeLayout(counts, vc), [counts, vc]);
+  const id = counts.join('-');
+
+  const updateCounts = useCallback((newCounts) => {
+    setCounts(newCounts);
+    setTreads(prev => buildTreads(newCounts, prev));
+    setSel(null);
+  }, []);
+
+  const maxAxles = counts[0] === 1 ? 2 : 6;
+
+  const addAxle = useCallback(() => {
+    if (counts.length >= maxAxles) return;
+    updateCounts([...counts, 2]);
+  }, [counts, maxAxles, updateCounts]);
+
+  const insertAxle = useCallback((afterIdx) => {
+    if (counts.length >= maxAxles) return;
+    const nc = [...counts];
+    nc.splice(afterIdx + 1, 0, 2);
+    updateCounts(nc);
+  }, [counts, maxAxles, updateCounts]);
+
+  const removeAxle = useCallback((idx) => {
+    if (counts.length <= 1) return;
+    const i = typeof idx === 'number' ? idx : counts.length - 1;
+    updateCounts(counts.filter((_, j) => j !== i));
+  }, [counts, updateCounts]);
+
+  const setTireCount = useCallback((idx, n) => {
+    let nc = counts.map((c, i) => i === idx ? n : c);
+    // switching front to 1T → downgrade any 4T behind it to 2T
+    if (idx === 0 && n === 1) nc = nc.map((c, i) => i > 0 && c === 4 ? 2 : c);
+    // switching front to 2T → upgrade any 1T behind it to 2T
+    if (idx === 0 && n === 2) nc = nc.map((c, i) => i > 0 && c === 1 ? 2 : c);
+    updateCounts(nc);
+  }, [counts, updateCounts]);
 
   const setDepth = useCallback((ai, side, idx, d) => {
-    setTMap(prev => {
-      const arr = prev[cfgId].map((t, i) => {
-        if (i !== ai) return t;
-        const s = [...t[side]];
-        s[idx] = { depth: clamp(d, 0, MAX_DEPTH) };
-        return { ...t, [side]: s };
-      });
-      return { ...prev, [cfgId]: arr };
-    });
-  }, [cfgId]);
+    setTreads(prev => prev.map((t, i) => {
+      if (i !== ai) return t;
+      const s = [...t[side]];
+      s[idx] = { depth: clamp(d, 0, MAX_DEPTH) };
+      return { ...t, [side]: s };
+    }));
+  }, []);
 
-  const pick = useCallback(id => { setCfgId(id); setSel(null); }, []);
+  const addBtnGap = 500;
+  const canAdd = counts.length < maxAxles;
 
   const vb = useMemo(() => {
     const maxY = ys[ys.length - 1] || 0;
-    const hw = Math.max(...cfg.axles.map(ax => {
-      const sz = SZ[ax.s];
-      if (ax.n === 1) return sz.w;
-      return ax.n === 2
+    const totalY = canAdd ? maxY + addBtnGap : maxY;
+    const hw = Math.max(...counts.map((n, i) => {
+      const sz = SZ[sizes[i]];
+      if (n === 1) return sz.w;
+      return n === 2
         ? sz.track / 2 + sz.w
         : sz.track / 2 + (sz.gap || 0) / 2 + sz.w * 1.5;
     }));
-    const px = hw + 400, py = Math.max(500, maxY * 0.08 + 300);
-    return { x: -px, y: -py, w: px * 2, h: maxY + py * 2 };
-  }, [cfg, ys]);
+    const px = hw + 400, py = Math.max(500, totalY * 0.08 + 300);
+    return { x: -px, y: -py, w: px * 2, h: totalY + py * 2 };
+  }, [counts, sizes, ys, canAdd]);
 
   const sd = sel && treads[sel.ai]?.[sel.side]?.[sel.idx];
   const sdD = sd?.depth ?? MAX_DEPTH;
@@ -115,7 +233,7 @@ export default function App() {
     const a = `Axle ${sel.ai + 1}`;
     const s = sel.side[0].toUpperCase() + sel.side.slice(1);
     if (sel.side === 'center') return `${a} · Center`;
-    return cfg.axles[sel.ai].n === 4
+    return counts[sel.ai] === 4
       ? `${a} · ${s} ${sel.idx === 0 ? 'Outer' : 'Inner'}`
       : `${a} · ${s}`;
   })() : '';
@@ -138,38 +256,70 @@ export default function App() {
             <ThresholdEditor th={th} onChange={setTh} />
           ) : (
             <div className="panel-body">
-              {[1, 2, 3, 4].map(g => (
-                <div key={g} className="cfg-group">
-                  <span className="cfg-group-label">{g} axle{g > 1 ? 's' : ''}</span>
-                  <div className="cfg-list">
-                    {CONFIGS.filter(c => c.g === g).map(c => (
-                      <button key={c.id}
-                        className={`cfg-btn${c.id === cfgId ? ' cfg-active' : ''}`}
-                        onClick={() => pick(c.id)}>
-                        <MiniPreview cfg={c} />
-                        <div className="cfg-text">
-                          <span className="cfg-id">{c.id}</span>
-                          <span className="cfg-name">{c.name}</span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+              {/* ── axle editor ── */}
+              <div className="axle-editor">
+                <div className="axle-header">
+                  <span className="cfg-group-label">axles · {id}</span>
                 </div>
-              ))}
+                {counts.map((n, i) => {
+                  const allowed = allowedCounts(i, counts);
+                  return (
+                    <React.Fragment key={i}>
+                      {/* insert-between + button */}
+                      {i > 0 && canAdd && (
+                        <button className="sidebar-insert-btn" onClick={() => insertAxle(i - 1)}>
+                          <span className="sidebar-insert-line" />
+                          <span className="sidebar-insert-plus">+</span>
+                          <span className="sidebar-insert-line" />
+                        </button>
+                      )}
+                      <div className="axle-row">
+                        <span className="axle-tag">A{i + 1}</span>
+                        <div className="seg">
+                          {[1, 2, 4].map(v => {
+                            const ok = allowed.includes(v);
+                            return (
+                              <button key={v}
+                                className={`seg-btn${n === v ? ' seg-on' : ''}${!ok ? ' seg-off' : ''}`}
+                                disabled={!ok}
+                                onClick={() => setTireCount(i, v)}>
+                                {v}T
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <span className="axle-sz">{sizes[i]}</span>
+                        {counts.length > 1 && (
+                          <button className="axle-rm" onClick={() => removeAxle(i)}>×</button>
+                        )}
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+                {/* append axle button */}
+                {canAdd && (
+                  <button className="sidebar-insert-btn" onClick={addAxle}>
+                    <span className="sidebar-insert-line" />
+                    <span className="sidebar-insert-plus">+</span>
+                    <span className="sidebar-insert-line" />
+                  </button>
+                )}
+                <span className="vc-label">{label}</span>
+              </div>
 
-              {/* tread pills for selected config */}
+              {/* tread pills */}
               <div className="tread-section">
-                <span className="cfg-group-label">tread depth — {cfg.id}</span>
-                {cfg.axles.map((ax, ai) => (
+                <span className="cfg-group-label">tread depth</span>
+                {counts.map((n, ai) => (
                   <div key={ai} className="axle-pills">
                     <span className="axle-tag">A{ai + 1}</span>
                     <div className="pills">
-                      {(ax.n === 1 ? ['center'] : ['left', 'right']).flatMap(side =>
-                        Array.from({ length: ax.n === 4 ? 2 : 1 }, (_, idx) => {
-                          const d = treads[ai][side]?.[idx]?.depth ?? 0;
+                      {(n === 1 ? ['center'] : ['left', 'right']).flatMap(side =>
+                        Array.from({ length: n === 4 ? 2 : 1 }, (_, idx) => {
+                          const d = treads[ai]?.[side]?.[idx]?.depth ?? 0;
                           const c = cnd(d, th);
                           const on = sel?.ai === ai && sel?.side === side && sel?.idx === idx;
-                          const pos = ax.n === 4 ? (idx === 0 ? 'O' : 'I') : '';
+                          const pos = n === 4 ? (idx === 0 ? 'O' : 'I') : '';
                           return (
                             <button key={`${side}${idx}`}
                               className={`pill${on ? ' pill-on' : ''}`}
@@ -193,7 +343,7 @@ export default function App() {
         {/* ── SVG CANVAS ── */}
         <main className="canvas">
           <Legend th={th} />
-          <div className="canvas-label">{cfg.name}</div>
+          <div className="canvas-label">{label}</div>
           <svg width="100%" height="100%"
             viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
             preserveAspectRatio="xMidYMid meet">
@@ -209,10 +359,10 @@ export default function App() {
               fill="none" stroke="var(--txt3)" strokeWidth="16"
               strokeLinecap="round" strokeLinejoin="round" />
 
-            {cfg.axles.map((ax, ai) => {
-              const sz = SZ[ax.s];
+            {counts.map((n, ai) => {
+              const sz = SZ[sizes[ai]];
               const y = ys[ai];
-              const ts = tirePositions(ax.n, sz);
+              const ts = tirePositions(n, sz);
               return (
                 <g key={ai}>
                   {sz.track > 0 && <line x1={-sz.track / 2} y1={y} x2={sz.track / 2} y2={y}
@@ -232,12 +382,66 @@ export default function App() {
                       </g>
                     );
                   })}
+                  {/* axle label + always-visible × remove badge */}
                   <text x={vb.x + 40} y={y + 22} fontSize="56" fill="var(--txt3)">
                     A{ai + 1}
                   </text>
+                  {counts.length > 1 && (
+                    <g className="axle-remove-btn" style={{ cursor: 'pointer' }}
+                       onClick={(e) => { e.stopPropagation(); removeAxle(ai); }}>
+                      <circle cx={vb.x + 220} cy={y + 6} r="36"
+                        fill="var(--bg1)" stroke="var(--brd2)" strokeWidth="4" />
+                      <line x1={vb.x + 220 - 14} y1={y + 6 - 14} x2={vb.x + 220 + 14} y2={y + 6 + 14}
+                        stroke="var(--txt3)" strokeWidth="6" strokeLinecap="round" />
+                      <line x1={vb.x + 220 + 14} y1={y + 6 - 14} x2={vb.x + 220 - 14} y2={y + 6 + 14}
+                        stroke="var(--txt3)" strokeWidth="6" strokeLinecap="round" />
+                    </g>
+                  )}
                 </g>
               );
             })}
+
+            {/* ── Insert axle buttons between axles ── */}
+            {canAdd && counts.length >= 2 && counts.map((_, ai) => {
+              if (ai === counts.length - 1) return null;
+              const midY = (ys[ai] + ys[ai + 1]) / 2;
+              return (
+                <g key={`ins-${ai}`} style={{ cursor: 'pointer' }}
+                   onClick={(e) => { e.stopPropagation(); insertAxle(ai); }}>
+                  <circle cx={0} cy={midY} r="56"
+                    fill="var(--bg1)" stroke="var(--brd2)" strokeWidth="4"
+                    strokeDasharray="12,8" />
+                  <line x1={0} y1={midY - 22} x2={0} y2={midY + 22}
+                    stroke="var(--txt3)" strokeWidth="7" strokeLinecap="round" />
+                  <line x1={-22} y1={midY} x2={22} y2={midY}
+                    stroke="var(--txt3)" strokeWidth="7" strokeLinecap="round" />
+                </g>
+              );
+            })}
+
+            {/* ── Add axle button at end ── */}
+            {canAdd && (() => {
+              const lastSz = SZ[sizes[sizes.length - 1]] || SZ.car;
+              const btnY = (ys[ys.length - 1] || 0) + lastSz.h / 2 + addBtnGap;
+              return (
+                <g style={{ cursor: 'pointer' }} onClick={addAxle}>
+                  {/* dashed connector line from last axle */}
+                  <line x1={0} y1={(ys[ys.length - 1] || 0) + lastSz.h / 2 + 80}
+                    x2={0} y2={btnY - 80}
+                    stroke="var(--brd2)" strokeWidth="6"
+                    strokeDasharray="16,12" opacity=".4" />
+                  {/* dashed circle */}
+                  <circle cx={0} cy={btnY} r="72"
+                    fill="var(--bg1)" stroke="var(--brd2)" strokeWidth="5"
+                    strokeDasharray="14,10" />
+                  {/* + sign */}
+                  <line x1={0} y1={btnY - 28} x2={0} y2={btnY + 28}
+                    stroke="var(--txt3)" strokeWidth="8" strokeLinecap="round" />
+                  <line x1={-28} y1={btnY} x2={28} y2={btnY}
+                    stroke="var(--txt3)" strokeWidth="8" strokeLinecap="round" />
+                </g>
+              );
+            })()}
           </svg>
 
           {/* ── SLIDER MODAL ── */}
@@ -346,48 +550,6 @@ function TireSVG({ x, y, w, h, depth, col }) {
   );
 }
 
-/* ── Mini axle preview for config selector ── */
-function MiniPreview({ cfg }) {
-  const ys = axleYs(cfg.gaps);
-  const maxY = ys[ys.length - 1] || 0;
-  const maxTrack = Math.max(...cfg.axles.map(ax => SZ[ax.s].track || SZ[ax.s].w * 2));
-  const padX = maxTrack * 0.18;
-  const padY = Math.max(150, maxY * 0.06);
-  const vw = maxTrack + padX * 2;
-  const vh = maxY + padY * 2;
-
-  return (
-    <svg className="mini-svg" viewBox={`${-vw / 2} ${-padY} ${vw} ${vh}`}>
-      {cfg.axles.map((ax, i) => {
-        const sz = SZ[ax.s];
-        const y = ys[i];
-        const tw = sz.w * 0.85;
-        const th = tw * 0.85;
-        const positions = ax.n === 1
-          ? [0]
-          : ax.n === 4
-          ? [
-              -sz.track / 2 - ((sz.gap || 35) / 2 + sz.w / 2),
-              -sz.track / 2 + ((sz.gap || 35) / 2 + sz.w / 2),
-               sz.track / 2 - ((sz.gap || 35) / 2 + sz.w / 2),
-               sz.track / 2 + ((sz.gap || 35) / 2 + sz.w / 2),
-            ]
-          : [-sz.track / 2, sz.track / 2];
-        return (
-          <g key={i}>
-            {sz.track > 0 && <line x1={-sz.track / 2} y1={y} x2={sz.track / 2} y2={y}
-              stroke="#aaa" strokeWidth={maxTrack * 0.018 || 4} strokeLinecap="round" />}
-            {positions.map((px, j) => (
-              <rect key={j} x={px - tw / 2} y={y - th / 2}
-                width={tw} height={th} rx={tw * 0.12} fill="#555" />
-            ))}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 /* ── Threshold editor ── */
 function ThresholdEditor({ th, onChange }) {
   const update = (key, v) => {
@@ -437,19 +599,19 @@ function Legend({ th }) {
 const CSS = `
 :root{--bg1:#fff;--bg2:#f8f9fa;--txt1:#111;--txt2:#666;--txt3:#999;--brd1:#666;--brd2:#ccc;--brd3:#e5e5e5;--mono:'SF Mono','Fira Code',monospace}
 *{box-sizing:border-box;margin:0}
-.root{display:flex;flex-direction:column;height:100vh;font-family:var(--mono);color:var(--txt1);background:var(--bg1)}
-.panel{display:flex;flex-direction:column;flex-shrink:0;border-bottom:.5px solid var(--brd3);overflow:hidden;height:50vh}
-.canvas{flex:1;position:relative;overflow:hidden;background:var(--bg2)}
+.root{display:flex;flex-direction:column;height:100vh;height:100dvh;font-family:var(--mono);color:var(--txt1);background:var(--bg1)}
+.panel{display:flex;flex-direction:column;flex-shrink:0;border-bottom:.5px solid var(--brd3);overflow:hidden;min-height:40vh;max-height:60vh}
+.canvas{flex:1;position:relative;overflow:hidden;background:var(--bg2);min-height:30vh}
 @media(min-width:768px){
   .root{flex-direction:row}
-  .panel{width:380px;height:100vh;border-right:.5px solid var(--brd3);border-bottom:none;order:1}
-  .canvas{order:2;height:100vh}
+  .panel{width:380px;height:100vh;height:100dvh;border-right:.5px solid var(--brd3);border-bottom:none;order:1;min-height:unset;max-height:unset}
+  .canvas{order:2;height:100vh;height:100dvh;min-height:unset}
 }
 .panel-hd{padding:14px 18px;border-bottom:.5px solid var(--brd3);display:flex;align-items:center;gap:10px;background:var(--bg1);position:sticky;top:0;z-index:10}
 .panel-title{font-size:13px;font-weight:600;flex:1}
-.panel-body{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:14px}
-.btn-sm{font-size:12px;color:var(--txt2);background:none;border:.5px solid var(--brd2);border-radius:6px;padding:4px 10px;cursor:pointer;font-family:var(--mono)}
-.btn-x{background:none;border:none;cursor:pointer;color:var(--txt3);font-size:16px;line-height:1}
+.panel-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px;display:flex;flex-direction:column;gap:14px}
+.btn-sm{font-size:12px;color:var(--txt2);background:none;border:.5px solid var(--brd2);border-radius:6px;padding:4px 10px;cursor:pointer;font-family:var(--mono);min-height:36px}
+.btn-x{background:none;border:none;cursor:pointer;color:var(--txt3);font-size:16px;line-height:1;min-width:36px;min-height:36px;display:flex;align-items:center;justify-content:center}
 .lbl{font-size:10px;color:var(--txt3)}
 .field-col{display:flex;flex-direction:column;gap:6px}
 .val-note{font-size:11px;font-weight:500}
@@ -463,11 +625,28 @@ const CSS = `
 .cfg-id{font-size:12px;font-weight:600;color:var(--txt1)}
 .cfg-name{font-size:10px;color:var(--txt3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mini-svg{width:56px;height:32px;flex-shrink:0}
+.axle-editor{display:flex;flex-direction:column;gap:8px}
+.axle-header{display:flex;align-items:center;justify-content:space-between}
+.axle-btns{display:flex;gap:4px}
+.axle-row{display:flex;align-items:center;gap:8px;padding:4px 0}
+.seg{display:flex;gap:0;border:.5px solid var(--brd2);border-radius:6px;overflow:hidden}
+.seg-btn{font-size:11px;font-family:var(--mono);padding:6px 12px;border:none;background:var(--bg2);color:var(--txt2);cursor:pointer;transition:all .1s;min-height:36px;min-width:36px}
+.seg-btn:not(:last-child){border-right:.5px solid var(--brd2)}
+.seg-on{background:var(--txt1);color:var(--bg1)}
+.seg-off{opacity:.25;cursor:not-allowed}
+.vc-label{font-size:11px;color:var(--txt2);font-weight:500;padding-top:4px}
+.axle-sz{font-size:10px;color:var(--txt3);margin-left:auto}
+.axle-rm{background:none;border:none;cursor:pointer;color:var(--txt3);font-size:16px;line-height:1;padding:0;font-family:var(--mono);flex-shrink:0;min-width:32px;min-height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;transition:all .12s}
+.axle-rm:hover,.axle-rm:active{color:var(--txt1);background:var(--bg2)}
+.sidebar-insert-btn{display:flex;align-items:center;gap:4px;width:100%;background:none;border:none;cursor:pointer;padding:4px 0;opacity:.5;transition:opacity .12s;min-height:28px}
+.sidebar-insert-btn:hover,.sidebar-insert-btn:active{opacity:1}
+.sidebar-insert-line{flex:1;height:0;border-top:1px dashed var(--brd2)}
+.sidebar-insert-plus{font-size:11px;color:var(--txt3);font-family:var(--mono);line-height:1;width:20px;height:20px;display:flex;align-items:center;justify-content:center;border:1px dashed var(--brd2);border-radius:50%;flex-shrink:0}
 .tread-section{display:flex;flex-direction:column;gap:8px;border-top:.5px solid var(--brd3);padding-top:14px;margin-top:4px}
 .axle-pills{display:flex;align-items:center;gap:8px}
 .axle-tag{font-size:10px;font-weight:600;color:var(--txt3);width:22px;flex-shrink:0}
 .pills{display:flex;flex-wrap:wrap;gap:4px}
-.pill{display:flex;align-items:center;gap:4px;font-family:var(--mono);font-size:11px;padding:3px 8px;background:var(--bg2);border:1.5px solid;border-radius:6px;cursor:pointer;transition:all .12s}
+.pill{display:flex;align-items:center;gap:4px;font-family:var(--mono);font-size:11px;padding:5px 10px;background:var(--bg2);border:1.5px solid;border-radius:6px;cursor:pointer;transition:all .12s;min-height:36px}
 .pill-on{box-shadow:0 0 0 2px var(--txt1)}
 .pill-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
 .pill-side{color:var(--txt3);font-size:10px}
