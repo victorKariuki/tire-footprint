@@ -719,7 +719,7 @@ export default function App() {
                         <text x={tp.x} y={y + sz.h / 2 + 65}
                           textAnchor="middle" fontSize="56" fontWeight="500"
                           fill={isMissing ? 'var(--txt3)' : col} opacity={isMissing ? .4 : 1}>
-                          {isMissing ? '—' : d != null ? d.toFixed(1) : '--'}
+                          {isMissing ? '—' : d != null ? `${d.toFixed(1)} mm` : '--'}
                         </text>
                         {!isMissing && d != null && (
                           <text x={tp.x} y={y + sz.h / 2 + 120}
