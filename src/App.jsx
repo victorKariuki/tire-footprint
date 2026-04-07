@@ -17,17 +17,17 @@ const cnd = (d, th, missing) => missing ? 'missing' : d == null ? 'none' : d < t
    track = axle center-to-center  (0 = single center tire)
    gap = dual tire spacing (inner faces) */
 const SZ = {
-  moto:  { track: 0,    w: 120, h: 200 },                   // 120/70ZR17 motorcycle
-  tuk:   { track: 1000, w: 100, h: 170 },                   // 4.00-8 tuk-tuk rear
-  tukF:  { track: 0,    w: 90,  h: 155 },                   // 3.50-10 tuk-tuk front
-  car:   { track: 1550, w: 205, h: 350 },                   // 205/55R16
-  carC:  { track: 0,    w: 205, h: 350 },                   // car tire, centered
-  steer: { track: 2040, w: 295, h: 500 },                   // 295/80R22.5
-  dual:  { track: 1830, w: 275, h: 470, gap: 35 },          // 275/80R22.5 ×2
-  tag:   { track: 1830, w: 275, h: 470 },                   // pusher / tag single
-  tagC:  { track: 0,    w: 275, h: 470 },                   // truck tire, centered
-  bus:   { track: 2050, w: 275, h: 470 },                   // coach tire
-  busC:  { track: 0,    w: 275, h: 470 },                   // bus tire, centered
+  moto:  { track: 0,    w: 120, h: 320 },                   // 120/70ZR17 motorcycle
+  tuk:   { track: 1000, w: 100, h: 270 },                   // 4.00-8 tuk-tuk rear
+  tukF:  { track: 0,    w: 90,  h: 250 },                   // 3.50-10 tuk-tuk front
+  car:   { track: 1550, w: 205, h: 560 },                   // 205/55R16
+  carC:  { track: 0,    w: 205, h: 560 },                   // car tire, centered
+  steer: { track: 2040, w: 295, h: 800 },                   // 295/80R22.5
+  dual:  { track: 1830, w: 275, h: 750, gap: 35 },          // 275/80R22.5 ×2
+  tag:   { track: 1830, w: 275, h: 750 },                   // pusher / tag single
+  tagC:  { track: 0,    w: 275, h: 750 },                   // truck tire, centered
+  bus:   { track: 2050, w: 275, h: 750 },                   // coach tire
+  busC:  { track: 0,    w: 275, h: 750 },                   // bus tire, centered
 };
 
 /* ── rule engine ── */
