@@ -7,9 +7,11 @@ const COINS = [
   { id: '20bob', name: '20/-', dia: 25.5, desc: '20 Shilling (2018+)' },
 ];
 const DEFAULT_COIN = 0;
+const LEGAL_MIN = 1.6;
 const COND_COLOR = { worn: '#e24b4a', fair: '#ef9f27', good: '#639922', none: '#ccc', missing: '#aaa' };
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 const cnd = (d, th, missing) => missing ? 'missing' : d == null ? 'none' : d < th.worn ? 'worn' : d < th.fair ? 'fair' : 'good';
+const wornPct = (d, thFair) => d == null ? null : Math.round(clamp((thFair - d) / (thFair - LEGAL_MIN), 0, 1) * 100);
 
 /* ── tire size classes — realistic mm dimensions ──
    w  = tread contact width
@@ -713,12 +715,19 @@ export default function App() {
                         }}>
                         {isMissing
                           ? <GhostTireSVG x={tp.x} y={y} w={sz.w} h={sz.h} />
-                          : <TireSVG x={tp.x} y={y} w={sz.w} h={sz.h} depth={d ?? 0} col={col} maxDepth={coin.dia} />}
+                          : <TireSVG x={tp.x} y={y} w={sz.w} h={sz.h} depth={d ?? 0} col={col} thFair={th.fair} />}
                         <text x={tp.x} y={y + sz.h / 2 + 65}
                           textAnchor="middle" fontSize="56" fontWeight="500"
                           fill={isMissing ? 'var(--txt3)' : col} opacity={isMissing ? .4 : 1}>
                           {isMissing ? '—' : d != null ? d.toFixed(1) : '--'}
                         </text>
+                        {!isMissing && d != null && (
+                          <text x={tp.x} y={y + sz.h / 2 + 120}
+                            textAnchor="middle" fontSize="42" fontWeight="400"
+                            fill={col} opacity=".7">
+                            {wornPct(d, th.fair)} % worn
+                          </text>
+                        )}
                       </g>
                     );
                   })}
@@ -883,6 +892,11 @@ export default function App() {
                       <span className="cond-tag" style={{ background: COND_COLOR[sdC] }}>
                         {sdC === 'none' ? 'not set' : sdC}
                       </span>
+                      {sdD != null && (
+                        <span className="worn-pct" style={{ color: COND_COLOR[sdC] }}>
+                          {wornPct(sdD, th.fair)} % worn
+                        </span>
+                      )}
                       <CoinTest
                         depth={sdD}
                         coin={coin}
@@ -909,11 +923,11 @@ export default function App() {
 }
 
 /* ── Realistic tire contact patch SVG ── */
-function TireSVG({ x, y, w, h, depth, col, maxDepth }) {
+function TireSVG({ x, y, w, h, depth, col, thFair }) {
   const hw = w / 2, hh = h / 2;
   const r = Math.min(w * 0.18, h * 0.12);
   const tx = x - hw, ty = y - hh;
-  const wearPct = clamp(depth / maxDepth, 0, 1);
+  const wearPct = thFair > LEGAL_MIN ? clamp((thFair - depth) / (thFair - LEGAL_MIN), 0, 1) : 0;
 
   // groove positions (fraction of width from center)
   const grooveW = w * 0.035;
@@ -966,11 +980,11 @@ function TireSVG({ x, y, w, h, depth, col, maxDepth }) {
       {/* tread wear overlay — fades grooves as depth decreases */}
       <rect x={tx + w * .06} y={ty + r * .5}
         width={w * .88} height={h - r} rx={r * .6}
-        fill="#333" opacity={clamp(1 - wearPct, 0, 0.7)} />
+        fill="#333" opacity={clamp(wearPct, 0, 0.7)} />
       {/* condition color glow on the tread surface */}
       <rect x={tx + w * .1} y={ty + r}
         width={w * .8} height={h - r * 2} rx={r * .4}
-        fill={col} opacity={0.12 + wearPct * 0.18} />
+        fill={col} opacity={0.12 + (1 - wearPct) * 0.18} />
       {/* condition indicator stripe at bottom */}
       <rect x={tx + w * .15} y={ty + h - r * 1.2}
         width={w * .7} height={w * .06} rx="3"
@@ -1258,4 +1272,5 @@ const CSS = `
 .coin-sel-off{opacity:.3;cursor:not-allowed}
 .coin-clear{background:none;border:none;font-family:var(--mono);font-size:11px;color:var(--txt3);cursor:pointer;padding:4px 8px;opacity:.7;transition:opacity .12s}
 .coin-clear:hover,.coin-clear:active{opacity:1}
+.worn-pct{font-size:13px;font-weight:500;font-family:var(--mono)}
 `;
